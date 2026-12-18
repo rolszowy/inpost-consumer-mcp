@@ -345,4 +345,35 @@ describe("listParcels active filter and ShipX skip", () => {
     assert.equal(parcels[0]?.shipxChecked, false);
     assert.equal(parcels[0]?.status, "DELIVERED");
   });
+
+  it("retries an empty 304 from the parcel list and returns the snapshot", async () => {
+    const number = shipment(110);
+    const store = new ConfigStore(join(dir, `cfg-${Math.random().toString(16).slice(2)}.json`));
+    store.upsertAccount({
+      phoneNumber: "+48111111111",
+      authToken: makeJwt(3600),
+      refreshToken: "refresh",
+    });
+    let listCalls = 0;
+    const client = new InPostConsumerClient({
+      configStore: store,
+      fetch: async (input) => {
+        const url = String(input);
+        if (url.includes("/v4/parcels/tracked")) {
+          listCalls += 1;
+          if (listCalls === 1) return new Response(null, { status: 304 });
+          return json({ parcels: [{ shipmentNumber: number, status: "CONFIRMED", senderName: "Live" }] });
+        }
+        if (url.includes("/v1/tracking/")) return json({ status: "confirmed" });
+        return json({});
+      },
+    });
+
+    const parcels = await client.listParcels({ activeOnly: true });
+
+    assert.equal(listCalls, 2);
+    assert.equal(parcels.length, 1);
+    assert.equal(parcels[0]?.shipmentNumber, number);
+    assert.equal(parcels[0]?.status, "CONFIRMED");
+  });
 });
